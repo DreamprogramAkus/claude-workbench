@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Inspect one workspace, save a short local checkpoint, or compare it with current files."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+PRIVATE = re.compile(r"(?i)(^|/)(\.env[^/]*|\.git|\.ssh|\.aws|\.npmrc|credentials[^/]*|secrets?[^/]*|[^/]+\.(key|pem|p12|pfx|jks|mobileprovision))(/|$)")
+DOCS = ("CLAUDE.md","AGENTS.md","HANDOFF.md","ROADMAP.md","DESIGN.md","README.md","LOCK.md")
+SKIP = {".git",".claude",".venv","node_modules","build","dist","target","vendor","Pods","Library","DerivedData","__pycache__"}
+SIGNALS = {"project.godot":"game","pyproject.toml":"python","uv.lock":"uv","Package.swift":"ios",
+           "wrangler.toml":"cloudflare","wrangler.jsonc":"cloudflare","wrangler.json":"cloudflare",
+           "vercel.json":"vercel","supabase":"supabase","firebase.json":"firebase",
+           "capacitor.config.ts":"hybrid","capacitor.config.json":"hybrid","package.json":"web",
+           "remotion.config.ts":"media","CMakeLists.txt":"native","Gemfile":"ruby","Cargo.toml":"rust"}
+
+
+def git(root, *args, required=False):
+    env = {k:v for k,v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        p = subprocess.run(["git","--no-optional-locks","-c","core.fsmonitor=false","-C",str(root),*args],
+                           stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,env=env)
+    except FileNotFoundError:
+        if not required:
+            return ""
+        raise
+    if p.returncode and required:
+        raise ValueError("git " + args[0] + " failed. Verify the checkout and permissions.")
+    return p.stdout.decode("utf-8","replace").rstrip("\n") if not p.returncode else ""
+
+
+def surface(path):
+    names = {f.name for f in path.iterdir() if not f.is_symlink()}
+    tags = {v for k,v in SIGNALS.items() if k in names}
+    if any(k.endswith((".xcodeproj",".xcworkspace")) for k in names):
+        tags.add("ios")
+    if any(k.lower().endswith((".fcstd",".scad",".step",".stl",".3mf")) for k in names):
+        tags.add("cad")
+    if any(k.lower().endswith((".blend",".glb",".gltf")) for k in names):
+        tags.add("3d")
+    summary = {}
+    if "package.json" in names:
+        path_pkg = path/"package.json"
+        if path_pkg.is_file() and path_pkg.stat().st_size < 1024*1024:
+            try:
+                pkg = json.loads(path_pkg.read_text(encoding="utf-8"))
+                deps = set(pkg.get("dependencies",{})) | set(pkg.get("devDependencies",{}))
+                if "three" in deps or "@react-three/fiber" in deps:
+                    tags.add("3d")
+                if "@capacitor/core" in deps:
+                    tags.add("hybrid")
+                if "remotion" in deps:
+                    tags.add("media")
+                summary["scripts"] = sorted(k[:48] for k in pkg.get("scripts",{})
+                                 if re.search("build|lint|check|test|preview|dev|prepare|type", k))[:12]
+            except (ValueError,AttributeError,TypeError):
+                summary["warning"] = "package.json could not be parsed"
+    if tags:
+        summary["signals"] = sorted(tags)
+    return summary
+
+
+def snapshot(start):
+    if not start.is_dir():
+        raise ValueError("Select a workspace directory")
+    top = git(start,"rev-parse","--show-toplevel")
+    root = Path(top).resolve() if top else start
+    out = dict(root=str(root), scope=str(start.relative_to(root)), git=bool(top))
+    if top:
+        status = git(root,"status","--porcelain=v1","-z","--no-renames","--untracked-files=normal",required=True)
+        files = [s for s in status.split("\0") if s]
+        branch = git(root,"symbolic-ref","--short","-q","HEAD")
+        wt = git(root,"worktree","list","--porcelain","-z",required=True)
+        refs = [s[18:][:90] for s in wt.split("\0") if s.startswith("branch refs/heads/")]
+        out.update(branch=branch or "(detached)", head=git(root,"rev-parse","--verify","HEAD") or "(unborn)",
+                   upstream=git(root,"rev-parse","--abbrev-ref","@{upstream}") or None,
+                   worktrees=sum(x.startswith("worktree ") for x in wt.split("\0")), branches=refs[:8],
+                   staged=sum(x[0] not in " ?" for x in files),
+                   changed_entries=len(files), changes=[s[:135] for s in files if not PRIVATE.search(s[3:])][:8],
+                   conflicts=sum(x[:2] in {"DD","AU","UD","UA","DU","AA","UU"} for x in files))
+    out["guides"] = [n for n in DOCS if (root/n).is_file() and not (root/n).is_symlink()]
+    out["index_present"] = (root/".codegraph").is_dir()
+    out["surfaces"] = {}
+    children = sorted((x for x in root.iterdir() if not x.name.startswith(".") and x.name not in SKIP
+                       and not x.is_symlink() and x.is_dir()),key=lambda x:x.name)
+    candidates = [start,root,*children[:48]]
+    for d in dict.fromkeys(candidates):
+        if d!=root and (d/".git").exists():
+            continue
+        tags = surface(d)
+        if tags:
+            out["surfaces"][str(d.relative_to(root))[:120]] = tags
+        if len(out["surfaces"]) >= 8:
+            break
+    if len(children)>48 or len(out["surfaces"])>=8:
+        out["partial_scan"] = True
+    return root, out
+
+
+def checkpoint(root, state):
+    if not state["git"]:
+        raise ValueError("Local checkpoints require Git. Use the project's existing handoff format here.")
+    key = state["branch"] if state["branch"]!="(detached)" else state["head"]
+    directory = Path(git(root,"rev-parse","--absolute-git-dir",required=True))/"workbench"
+    if directory.is_symlink():
+        raise ValueError("Refusing redirected checkpoint directory")
+    target = directory/(hashlib.sha256(key.encode()).hexdigest()[:24]+".json")
+    if target.is_symlink():
+        raise ValueError("Refusing redirected checkpoint")
+    return target
+
+
+def fingerprint(root, name):
+    item = Path(name)
+    if item.is_absolute() or ".." in item.parts or PRIVATE.search(item.as_posix()):
+        raise ValueError("Only use non-sensitive project-relative file paths")
+    path = root/item
+    if not path.resolve().is_relative_to(root) or any(p.is_symlink() for p in [path,*path.parents] if p.is_relative_to(root)):
+        raise ValueError("Watch regular files inside this checkout only")
+    if not path.exists():
+        return "absent"
+    if not path.is_file() or path.stat().st_size>16*1024**2:
+        raise ValueError("Choose regular source files of at most 16 MiB")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_note(root, state, note, watch, expected):
+    path = checkpoint(root, state)
+    if len(watch)>12 or not watch:
+        raise ValueError("Watch 1–12 relevant files")
+    if any(not isinstance(v,str) or not v.strip() or len(v)>360 or "\n" in v for v in note.values()):
+        raise ValueError("Use single-line fields of 1–360 characters")
+    if any(re.search(r"(?i)\b(?:password|api[_-]?key|secret|token)\s*[:=]|gh[pousr]_|sk-[a-z0-9]{18}|BEGIN .*PRIVATE KEY",v) for v in note.values()):
+        raise ValueError("Remove credentials from the note")
+    record = dict(when=datetime.now(timezone.utc).isoformat(timespec="seconds"),head=state["head"],
+                  branch=state["branch"], note=note, watch={n:fingerprint(root,n) for n in watch})
+    path.parent.mkdir(mode=0o700,exist_ok=True)
+    lock = path.with_suffix(".lock")
+    with lock.open("x"):
+        try:
+            current = version(path.read_bytes()) if path.exists() else "new"
+            if expected!=current:
+                raise ValueError("Checkpoint changed. Resume first and reconcile the other session's note.")
+            with tempfile.NamedTemporaryFile("w",dir=path.parent,delete=False,encoding="utf8") as stream:
+                json.dump(record,stream,ensure_ascii=False)
+                stream.write("\n")
+            os.replace(stream.name,path)
+        finally:
+            lock.unlink()
+    return version(path.read_bytes())
+
+
+def version(data):
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def resume(root, state):
+    if not state["git"]:
+        return {"available":False}
+    path = checkpoint(root,state)
+    if not path.exists():
+        return {"version":"new"}
+    if path.stat().st_size>48000:
+        raise ValueError("Unexpected checkpoint size")
+    data = path.read_bytes()
+    item = json.loads(data)
+    if item["branch"] != state["branch"] or len(item["watch"])>12:
+        raise ValueError("Unexpected checkpoint format")
+    changed = [k for k,v in item["watch"].items() if fingerprint(root,k)!=v]
+    return dict(version=version(data), when=item["when"], head_changed=state["head"]!=item["head"],
+                changed_watches=changed, watched=list(item["watch"]), previous_note=item["note"])
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--root",type=Path, default=Path.cwd())
+    sub = p.add_subparsers(required=True,dest="action")
+    sub.add_parser("inspect")
+    sub.add_parser("resume")
+    s = sub.add_parser("save")
+    for field in ("goal","done","proof","next"):
+        s.add_argument("--"+field, required=True)
+    s.add_argument("--watch",action="append",required=True)
+    s.add_argument("--expect",required=True,help="Version returned by resume, or new")
+    args = p.parse_args()
+    root,state = snapshot(args.root.resolve())
+    if args.action=="save":
+        note = {k:vars(args)[k] for k in ("goal","done","proof","next")}
+        state = {"saved":write_note(root,state,note,args.watch,args.expect)}
+    elif args.action=="resume":
+        state["checkpoint"] = resume(root,state)
+    print(json.dumps(state,ensure_ascii=False,indent=2))
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except (OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired) as e:
+        sys.exit("Workbench: "+str(e))
