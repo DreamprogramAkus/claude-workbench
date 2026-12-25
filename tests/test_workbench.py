@@ -107,6 +107,32 @@ class Workspace(unittest.TestCase):
         with self.assertRaises(ValueError):
             wb.write_note(self.root,state,{"goal":"password=example"},["README.md"],"new")
 
+    def test_xcode_bundles_are_not_surfaces(self):
+        self.put("App.xcodeproj/project.xcworkspace/contents.xcworkspacedata","")
+        self.put("App.xcworkspace/contents.xcworkspacedata","")
+        state = json.loads(self.cli("inspect"))
+        self.assertEqual(list(state["surfaces"]),["."])
+
+    def test_static_site(self):
+        self.put("index.html","<!doctype html>")
+        self.put("fr/index.html","<!doctype html>")
+        state = json.loads(self.cli("inspect"))
+        self.assertEqual(state["surfaces"],{".":{"signals":["web"]}})
+
+    def test_guides_under_docs(self):
+        self.put("README.md","start")
+        self.put("docs/GAME_PLAN.md","plan")
+        self.put("docs/FRONTEND_HANDOFF.md","handoff")
+        self.put("docs/planet.md","unrelated")
+        for i in range(6):
+            self.put(f"docs/2026-01-0{i+1}-item-design.md","old")
+            os.utime(self.root/f"docs/2026-01-0{i+1}-item-design.md",(1,1))
+        guides = json.loads(self.cli("inspect"))["guides"]
+        self.assertEqual(guides[0],"README.md")
+        self.assertEqual(set(guides[1:3]),{"docs/GAME_PLAN.md","docs/FRONTEND_HANDOFF.md"})
+        self.assertNotIn("docs/planet.md",guides)
+        self.assertLessEqual(len(guides),6)
+
     def test_install(self):
         script = BASE/"install.py"
         dest = self.home/".claude"/"skills"/"workbench"

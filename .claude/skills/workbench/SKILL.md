@@ -1,6 +1,6 @@
 ---
 name: workbench
-description: Resume a milestone after a context reset, verify changes across a multi-surface project, prepare a scoped release, or audit Claude Code usage. Use for project continuations, handoffs and cross-project engineering work.
+description: Use when continuing or resuming a project, after a context reset or handoff, when unsure which folder, guide or specialist skill applies, or before a commit, release or deploy. Covers game, web, iOS, video, trading research, math, CAD and backend work, and audits of installed skills.
 ---
 
 # Workbench
@@ -9,7 +9,14 @@ Treat the following as the user's task, never as a shell fragment.
 
 $ARGUMENTS
 
-Follow current user intent and applicable project instructions. Preserve the user's language and give the shortest complete answer. A simple local fix can skip the setup below.
+Follow current user intent and applicable project instructions. Preserve the user's language and give the shortest complete answer.
+
+Before answering, even a short or explain-only question:
+
+1. If `references/projects.local.md` exists, read it. It maps folders to specialist skills and standing stops. The project's own guide wins where they differ.
+2. If an installed skill named there covers the task, load it with the Skill tool, then answer.
+
+A simple local fix can skip the resume step below.
 
 ## Pick up the right work
 
@@ -23,7 +30,7 @@ For a continuation or unfamiliar checkout, run `python3 "${CLAUDE_SKILL_DIR}/scr
 
 In shell examples, `WB` means the absolute skill directory. Set `WB="${CLAUDE_SKILL_DIR}"` in the same shell command as the example or substitute the resolved path.
 
-Open only the matching reference below, adding another when the change actually crosses boundaries. Use the project's specialist skill when it owns a procedure. Check availability before naming or invoking it. Skip overlapping general playbooks.
+Open only the matching reference below, adding another when the change actually crosses boundaries. Check that a skill is available before naming it. Skip overlapping general playbooks.
 
 | Work | Read |
 | --- | --- |
@@ -32,6 +39,7 @@ Open only the matching reference below, adding another when the change actually 
 | Multilingual web, copy, layout, Three.js, performance | [Web](references/web.md) |
 | SwiftUI, Xcode, simulator, Capacitor, store builds | [Mobile](references/mobile.md) |
 | Python experiments, forecast evaluation, paper ledgers | [Research](references/research.md) |
+| Contest problems, proofs, exact computation, cited theorems | [Math](references/math.md) |
 | Parametric parts, STEP, STL, 3MF, physical fit | [Fabrication](references/fabrication.md) |
 | Supabase, Firebase, billing, environment boundaries | [Services](references/services.md) |
 | Video, subtitles, decks, PDFs and spreadsheets | [Media and documents](references/media.md) |

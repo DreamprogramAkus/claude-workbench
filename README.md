@@ -1,6 +1,6 @@
 # Claude Workbench
 
-One Claude Code skill for picking up work, verifying it and shipping the right revision. Start with `/workbench` and an ordinary request. The entry point selects from ten short guides. Three offline Python tools handle the repetitive checks.
+One Claude Code skill for picking up work, verifying it and shipping the right revision. Start with `/workbench` and an ordinary request. The entry point selects from eleven short guides. Three offline Python tools handle the repetitive checks.
 
 ```text
 /workbench Continue the next incomplete milestone. Stop at the playtest gate.
@@ -36,11 +36,16 @@ Start a fresh Claude Code session and type `/workbench`. The installer needs Pyt
 | [Web](.claude/skills/workbench/references/web.md) | Which locale, viewport or WebGL path might regress |
 | [Mobile](.claude/skills/workbench/references/mobile.md) | Which scheme, simulator or hybrid build represents the actual app |
 | [Research](.claude/skills/workbench/references/research.md) | Whether an experiment is comparable to its baseline |
+| [Math](.claude/skills/workbench/references/math.md) | Whether a claim is proved, cited, computed or conjectured |
 | [Fabrication](.claude/skills/workbench/references/fabrication.md) | Which measurements establish fit and which need a separate validator |
 | [Services](.claude/skills/workbench/references/services.md) | How to test data access and event handling with isolated fixtures |
 | [Media](.claude/skills/workbench/references/media.md) | How to check synchronization, translated captions and document exports |
 | [Release](.claude/skills/workbench/references/release.md) | Which revision reached the remote, CI or deployment |
 | [Audit](.claude/skills/workbench/references/audit.md) | How to distinguish installed files, active providers and observed usage |
+
+## Add your own project map
+
+Create `references/projects.local.md` in the skill folder to map your folders to specialist skills and standing stops. Git ignores it. The skill reads it when present and works without it.
 
 ## Inspect without a model call
 

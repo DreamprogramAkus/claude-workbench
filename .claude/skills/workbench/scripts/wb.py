@@ -13,11 +13,12 @@ from pathlib import Path
 
 PRIVATE = re.compile(r"(?i)(^|/)(\.env[^/]*|\.git|\.ssh|\.aws|\.npmrc|credentials[^/]*|secrets?[^/]*|[^/]+\.(key|pem|p12|pfx|jks|mobileprovision))(/|$)")
 DOCS = ("CLAUDE.md","AGENTS.md","HANDOFF.md","ROADMAP.md","DESIGN.md","README.md","LOCK.md")
+PLANS = re.compile(r"(^|[^a-z])(handoff|roadmap|design|plan|lock)([^a-z]|$)",re.I)
 SKIP = {".git",".claude",".venv","node_modules","build","dist","target","vendor","Pods","Library","DerivedData","__pycache__"}
 SIGNALS = {"project.godot":"game","pyproject.toml":"python","uv.lock":"uv","Package.swift":"ios",
            "wrangler.toml":"cloudflare","wrangler.jsonc":"cloudflare","wrangler.json":"cloudflare",
            "vercel.json":"vercel","supabase":"supabase","firebase.json":"firebase",
-           "capacitor.config.ts":"hybrid","capacitor.config.json":"hybrid","package.json":"web",
+           "capacitor.config.ts":"hybrid","capacitor.config.json":"hybrid","package.json":"web","index.html":"web",
            "remotion.config.ts":"media","CMakeLists.txt":"native","Gemfile":"ruby","Cargo.toml":"rust"}
 
 
@@ -33,6 +34,17 @@ def git(root, *args, required=False):
     if p.returncode and required:
         raise ValueError("git " + args[0] + " failed. Verify the checkout and permissions.")
     return p.stdout.decode("utf-8","replace").rstrip("\n") if not p.returncode else ""
+
+
+def guides(root):
+    """Root guides first, then the newest plans and handoffs directly under docs/."""
+    found = [n for n in DOCS if (root/n).is_file() and not (root/n).is_symlink()]
+    docs = root/"docs"
+    if docs.is_dir() and not docs.is_symlink():
+        plans = [f for f in docs.glob("*.md") if PLANS.search(f.stem) and f.is_file() and not f.is_symlink()]
+        plans.sort(key=lambda f:(-f.stat().st_mtime,f.name))
+        found += ["docs/"+f.name for f in plans[:5]]
+    return found
 
 
 def surface(path):
@@ -84,16 +96,18 @@ def snapshot(start):
                    staged=sum(x[0] not in " ?" for x in files),
                    changed_entries=len(files), changes=[s[:135] for s in files if not PRIVATE.search(s[3:])][:8],
                    conflicts=sum(x[:2] in {"DD","AU","UD","UA","DU","AA","UU"} for x in files))
-    out["guides"] = [n for n in DOCS if (root/n).is_file() and not (root/n).is_symlink()]
+    out["guides"] = guides(root)
     out["index_present"] = (root/".codegraph").is_dir()
     out["surfaces"] = {}
     children = sorted((x for x in root.iterdir() if not x.name.startswith(".") and x.name not in SKIP
-                       and not x.is_symlink() and x.is_dir()),key=lambda x:x.name)
+                       and x.suffix not in (".xcodeproj",".xcworkspace") and not x.is_symlink() and x.is_dir()),key=lambda x:x.name)
     candidates = [start,root,*children[:48]]
     for d in dict.fromkeys(candidates):
         if d!=root and (d/".git").exists():
             continue
         tags = surface(d)
+        if d!=root and tags=={"signals":["web"]} and "web" in out["surfaces"].get(".",{}).get("signals",[]):
+            continue
         if tags:
             out["surfaces"][str(d.relative_to(root))[:120]] = tags
         if len(out["surfaces"]) >= 8:
