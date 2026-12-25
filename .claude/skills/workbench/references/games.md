@@ -2,7 +2,7 @@
 
 ## Choose the seam
 
-Locate the actual engine root, source project, generated pack and launch target. Inspect the test section and scripts for the checked-out revision. Prefer existing deterministic demos. Examples such as `godot --headless --path . -s tests/run_tests.gd` apply only if the runner exists and its side effects are understood. Use a temporary save profile for playthroughs.
+Locate the actual engine root, source project, generated pack and launch target. Inspect the test section and scripts for the checked-out revision. Prefer existing deterministic demos. Examples such as `godot --headless --path . -s tests/run_tests.gd` apply only if the runner exists and its side effects are understood. If `godot` or `blender` is not on PATH on macOS, use `/Applications/Godot.app/Contents/MacOS/Godot` or `/Applications/Blender.app/Contents/MacOS/Blender`. Prefer a project wrapper script when there is one. Use a temporary save profile for playthroughs.
 
 | Change | Focused evidence | Boundary |
 | --- | --- | --- |
