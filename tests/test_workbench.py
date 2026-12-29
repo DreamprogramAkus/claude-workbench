@@ -53,6 +53,8 @@ class Workspace(unittest.TestCase):
                         "--goal","Tiny fix","--done","Patched","--proof","Not tested","--next","Check",
                         success=success)
 
+
+class Workbench(Workspace):
     def test_no_git_or_execution(self):
         self.put("website/package.json",json.dumps({"scripts":{"build":"touch never"},"dependencies":{"three":"1"}}))
         self.put("demo.xcodeproj/project.pbxproj","")

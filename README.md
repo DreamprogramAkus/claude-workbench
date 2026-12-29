@@ -1,31 +1,61 @@
 # Claude Workbench
 
-One Claude Code skill for picking up work, verifying it and shipping the right revision. Start with `/workbench` and an ordinary request. The entry point selects from eleven short guides. Three offline Python tools handle the repetitive checks.
+Resume a project or hand a task to another assistant without replaying an entire conversation. One portable skill works with Claude Code, Claude Duet, Codex and Antigravity.
 
-```text
-/workbench Continue the next incomplete milestone. Stop at the playtest gate.
-/workbench Fix the French copy and check the English and Chinese routes.
-/workbench Compare this experiment to the locked baseline. Keep the paper ledger untouched.
-/workbench Fix CI for this branch, push the fix and verify the new run.
-/workbench Audit my installed skills. Skip session history.
-```
+- Answer a simple question from existing evidence. Go directly to the relevant code for a small fix.
+- For a continuation, check the last verified result, changed files and review stops. Load a specialist or one relevant guide only when needed.
+- Reuse active runs, limit noisy logs and pass concise evidence between assistants. Required checks and publishing permissions still apply.
 
-## Start in one project
+## Install
 
-Clone or download this repository. Open Claude Code inside the checkout to use the project skill. To use it in an existing project for a single session, run this from that project with the actual path to your clone.
+Use Python 3.10+ from this checkout. No extra packages, hooks, background processes, credentials or model changes are needed. Choose the destinations you use.
+
+| Destination | Command | How to start |
+| --- | --- | --- |
+| Claude Code | `python3 install.py` | Use `/workbench` in any project |
+| Claude Duet | `python3 install.py --duet-zip workbench.zip` | In Settings → Skills, upload the ZIP and enable Workbench |
+| Codex and Antigravity | `python3 install.py --target agents` | Use `$workbench` in Codex or `/workbench` in Antigravity |
+
+Claude Code can also use the project skill directly inside this checkout. The installer puts personal copies under `~/.claude/skills/workbench` and `~/.agents/skills/workbench` respectively. The latter is shared by both local tools. Install it once. For one project use `--skills-dir "/path/to/project/.agents/skills"` or the equivalent `.claude/skills` path.
+
+Add `--dry-run` to preview an install. Existing folders and archives are protected. To update a local copy, move the old folder outside the skill search path, install again and restore any private map. Copies and uploaded versions do not auto-update. The installer packages only the entry file, eleven guides and four scripts. It excludes personal maps, transcripts and caches.
+
+### Example requests
+
+- “Continue the next unfinished milestone. Stop at the playtest gate.”
+- “Check what changed since the last pass. Reuse the existing run if it still applies.”
+- “Hand this off with the goal, completed work, evidence and next check.”
+
+For a chat or remote task without checkout access, use the latest verified handoff and available attachments. Uploading a skill does not give it access to another machine’s files or sessions.
+
+## Keep context small
+
+Set `WB` to the installed skill directory and run these examples inside a project.
 
 ```sh
-claude --add-dir "/path/to/claude-workbench"
+WB="$HOME/.claude/skills/workbench"
+python3 "$WB/scripts/wb.py" resume --brief
+python3 "$WB/scripts/wb.py" resume
+python3 "$WB/scripts/short.py" -- python3 -m unittest discover -s tests -v
 ```
 
-This adds the checkout to that session's accessible directories. To copy the skill for all projects instead, run these commands from the clone.
+Start with `--brief` when the checkout is unclear. It skips package discovery, shows up to three non-sensitive change samples, and keeps the branch, revision, counts, guide names and checkpoint drift. Use full `resume` for sibling branches, scripts, signals and the watch list. Neither runs package scripts.
 
-```sh
-python3 install.py --dry-run
-python3 install.py
-```
+[Save a checkpoint](.claude/skills/workbench/references/continuity.md#local-checkpoint) to share a short, versioned note across local assistants in the same Git worktree and branch. Changed watched files are detected even before commit. Check other inputs separately.
 
-Start a fresh Claude Code session and type `/workbench`. The installer needs Python 3.10+ and copies only the skill, references and helpers into `~/.claude/skills/workbench`. It refuses to overwrite an existing installation. For a project copy pass `--skills-dir "/path/to/project/.claude/skills"`. Choose one installation method. Copies are independent of future pulls. To update or remove a copy, move that skill folder outside the skills directory, preserving any edits, then install the revision you want.
+`short.py` runs one noninteractive command directly, combines output streams and returns the command’s exit status. It retains up to 768 bytes around the first likely diagnostic and 1,024 trailing bytes. Use a full log for exhaustive review, exact output formats or completion markers. Excerpts can still contain sensitive data.
+
+The entry file shrank from 3,901 to 2,082 UTF-8 bytes. Output size and skipped reads are measurable. Actual token use and subscription limits depend on the client, model and task.
+
+## Private project map
+
+Optionally add `references/projects.local.md` in a local skill copy. Git ignores it. Use a four-column Markdown table with backtick-quoted absolute or home-relative folders in the second column.
+
+| Project | Folder | Specialist | Standing stops |
+| --- | --- | --- | --- |
+| Demo | `~/projects/demo` | web | Wait for owner review before deployment |
+
+Brief pickup returns only matching rows, including parent folders and the main checkout of a linked worktree. Keep secrets out of notes and rows. Follow the current project’s instructions. Keep any local map separate from the Duet package.
 
 ## What it covers
 
@@ -43,29 +73,19 @@ Start a fresh Claude Code session and type `/workbench`. The installer needs Pyt
 | [Release](.claude/skills/workbench/references/release.md) | Which revision reached the remote, CI or deployment |
 | [Audit](.claude/skills/workbench/references/audit.md) | How to distinguish installed files, active providers and observed usage |
 
-## Add your own project map
-
-Create `references/projects.local.md` in the skill folder to map your folders to specialist skills and standing stops. Git ignores it. The skill reads it when present and works without it.
-
-## Inspect without a model call
-
-Set the path to the skill in the copy you chose. Run the commands in the target workspace.
+## Offline checks
 
 ```sh
-WB="$HOME/.claude/skills/workbench"
-python3 "$WB/scripts/wb.py" resume
-python3 "$WB/scripts/audit.py" --project "$PWD"
 python3 "$WB/scripts/check.py" --help
+python3 "$WB/scripts/audit.py" --project "$PWD"
 ```
 
-`resume` summarizes one checkout, its branch, sample changes, sibling branches, guide files, package scripts and the last local checkpoint. It looks one directory deep and never runs a package script. Follow the [checkpoint example](.claude/skills/workbench/references/continuity.md#local-checkpoint) to save a note. Content hashes detect changes even before commit. A version check prevents two sessions from silently overwriting each other's notes.
+`check.py` supports JSON translation parity, chronological split manifests, Godot log screening and STL dimensions. Each exits nonzero on a finding.
 
-`check.py` supports JSON translation parity, chronological split manifests, Godot log screening and STL dimensions. Each check exits nonzero on a finding. They supplement project tests and human review.
-
-`audit.py` reads definition metadata and selected configuration locally. Passing `--usage-since YYYY-MM-DD` explicitly opts into local transcript analysis from that UTC date. Keep detailed output private. The scripts make no network requests. No background service, settings rewrite, hooks, provider credentials or extra Python packages are required. Existing specialist integrations remain independent.
+`audit.py` inventories local Claude definitions and selected configuration. Only `--usage-since YYYY-MM-DD` opts into aggregate analysis of local Claude transcripts from that UTC date. Keep reports private. The audit cannot measure Duet, Codex or Antigravity billing.
 
 ## Validate a checkout
 
-Run `python3 -m unittest discover -s tests -v` with Git available. The tests create disposable repositories, linked worktrees, synthetic logs and miniature artifacts. They do not call a model or use a live service.
+Run `python3 -m unittest discover -s tests -v` with Git available. The suite uses disposable repositories, linked worktrees, simulated logs and miniature artifacts. It checks cross-install handoffs, output bounds, exit codes and package contents without calling models or live services.
 
-[Claude Code skill documentation](https://code.claude.com/docs/en/skills)
+[Claude Code](https://code.claude.com/docs/en/skills) · [Codex](https://developers.openai.com/codex/skills/) · [Antigravity](https://antigravity.google/docs/skills/)

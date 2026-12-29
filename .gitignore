@@ -7,3 +7,6 @@ __pycache__/
 .claude/worktrees/
 *.jsonl
 *.local.*
+
+# Generated Duet upload
+/workbench.zip

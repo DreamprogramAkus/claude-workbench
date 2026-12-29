@@ -78,17 +78,22 @@ def surface(path):
     return summary
 
 
-def snapshot(start):
+def snapshot(start, brief=False):
     if not start.is_dir():
         raise ValueError("Select a workspace directory")
     top = git(start,"rev-parse","--show-toplevel")
     root = Path(top).resolve() if top else start
+    locations = [start]
     out = dict(root=str(root), scope=str(start.relative_to(root)), git=bool(top))
     if top:
         status = git(root,"status","--porcelain=v1","-z","--no-renames","--untracked-files=normal",required=True)
         files = [s for s in status.split("\0") if s]
         branch = git(root,"symbolic-ref","--short","-q","HEAD")
         wt = git(root,"worktree","list","--porcelain","-z",required=True)
+        # The first worktree is the primary checkout. Include its project rules
+        # even when the linked checkout lives outside that directory.
+        if brief and wt.startswith("worktree "):
+            locations.append(Path(wt.split("\0", 1)[0][9:]))
         refs = [s[18:][:90] for s in wt.split("\0") if s.startswith("branch refs/heads/")]
         out.update(branch=branch or "(detached)", head=git(root,"rev-parse","--verify","HEAD") or "(unborn)",
                    upstream=git(root,"rev-parse","--abbrev-ref","@{upstream}") or None,
@@ -97,6 +102,11 @@ def snapshot(start):
                    changed_entries=len(files), changes=[s[:135] for s in files if not PRIVATE.search(s[3:])][:8],
                    conflicts=sum(x[:2] in {"DD","AU","UD","UA","DU","AA","UU"} for x in files))
     out["guides"] = guides(root)
+    if brief:
+        rules = project_rows(Path(__file__).resolve().parents[1]/"references"/"projects.local.md", locations)
+        if rules:
+            out["project_rows"] = rules
+        return root, out
     out["index_present"] = (root/".codegraph").is_dir()
     out["surfaces"] = {}
     children = sorted((x for x in root.iterdir() if not x.name.startswith(".") and x.name not in SKIP
@@ -115,6 +125,45 @@ def snapshot(start):
     if len(children)>48 or len(out["surfaces"])>=8:
         out["partial_scan"] = True
     return root, out
+
+
+def project_rows(path, locations):
+    """Select local map rows by backtick-quoted folder, without opening those folders."""
+    if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+        return []
+    if path.stat().st_size > 128 * 1024:
+        raise ValueError("Project map too large. Check relevant rules manually.")
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        cells = line.strip().strip("|").split("|")
+        if len(cells) != 4:
+            continue
+        for name in re.findall(r"`((?:~/|/)[^`]+)`", cells[1]):
+            folder = Path(name).expanduser()
+            if any(location.is_relative_to(folder) for location in locations):
+                rows.append(line.strip())
+                break
+    return rows
+
+
+def brief_report(state):
+    """Keep identity, risk counts and the complete checkpoint delta, omit discovery detail."""
+    report = {"root": state["root"], "git": state["git"]}
+    if state["scope"] != ".":
+        report["scope"] = state["scope"]
+    if state["git"]:
+        for key in ("branch", "head", "changed_entries", "staged", "conflicts"):
+            report[key] = state[key]
+        if state["worktrees"] > 1:
+            report["worktrees"] = state["worktrees"]
+        if state["changes"]:
+            report["sample"] = state["changes"][:3]
+        cp = state["checkpoint"]
+        report["checkpoint"] = {k:v for k,v in cp.items() if k != "watched"}
+    for key in ("guides", "project_rows"):
+        if state.get(key):
+            report[key] = state[key]
+    return report
 
 
 def checkpoint(root, state):
@@ -196,20 +245,26 @@ def main():
     p.add_argument("--root",type=Path, default=Path.cwd())
     sub = p.add_subparsers(required=True,dest="action")
     sub.add_parser("inspect")
-    sub.add_parser("resume")
+    pickup = sub.add_parser("resume")
+    pickup.add_argument("--brief", action="store_true",
+                        help="Skip package discovery. Include matching private map rows and checkpoint drift.")
     s = sub.add_parser("save")
     for field in ("goal","done","proof","next"):
         s.add_argument("--"+field, required=True)
     s.add_argument("--watch",action="append",required=True)
     s.add_argument("--expect",required=True,help="Version returned by resume, or new")
     args = p.parse_args()
-    root,state = snapshot(args.root.resolve())
+    brief = args.action == "resume" and args.brief
+    root,state = snapshot(args.root.resolve(), brief=brief)
     if args.action=="save":
         note = {k:vars(args)[k] for k in ("goal","done","proof","next")}
         state = {"saved":write_note(root,state,note,args.watch,args.expect)}
     elif args.action=="resume":
         state["checkpoint"] = resume(root,state)
-    print(json.dumps(state,ensure_ascii=False,indent=2))
+    if brief:
+        print(json.dumps(brief_report(state),ensure_ascii=False,separators=(",", ":")))
+    else:
+        print(json.dumps(state,ensure_ascii=False,indent=2))
 
 
 if __name__=="__main__":
