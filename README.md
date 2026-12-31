@@ -1,5 +1,7 @@
 # Claude Workbench
 
+[![Workbench tests](https://github.com/DreamprogramAkus/claude-workbench/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DreamprogramAkus/claude-workbench/actions/workflows/tests.yml)
+
 Resume a project or hand a task to another assistant without replaying an entire conversation. One portable skill works with Claude Code, Claude Duet, Codex and Antigravity.
 
 - Answer a simple question from existing evidence. Go directly to the relevant code for a small fix.
@@ -8,7 +10,14 @@ Resume a project or hand a task to another assistant without replaying an entire
 
 ## Install
 
-Use Python 3.10+ from this checkout. No extra packages, hooks, background processes, credentials or model changes are needed. Choose the destinations you use.
+Clone the repository and choose an install command below. Use Python 3.10+ with Git.
+
+```sh
+git clone https://github.com/DreamprogramAkus/claude-workbench.git
+cd claude-workbench
+```
+
+No extra packages, hooks, background processes, credentials or model changes are needed. Choose the destinations you use.
 
 | Destination | Command | How to start |
 | --- | --- | --- |
@@ -18,7 +27,7 @@ Use Python 3.10+ from this checkout. No extra packages, hooks, background proces
 
 Claude Code can also use the project skill directly inside this checkout. The installer puts personal copies under `~/.claude/skills/workbench` and `~/.agents/skills/workbench` respectively. The latter is shared by both local tools. Install it once. For one project use `--skills-dir "/path/to/project/.agents/skills"` or the equivalent `.claude/skills` path.
 
-Add `--dry-run` to preview an install. Existing folders and archives are protected. To update a local copy, move the old folder outside the skill search path, install again and restore any private map. Copies and uploaded versions do not auto-update. The installer packages only the entry file, eleven guides and four scripts. It excludes personal maps, transcripts and caches.
+Add `--dry-run` to preview an install. Existing folders and archives are protected. To update a local copy, move the old folder outside the skill search path, install again and restore any private map. Copies and uploaded versions do not auto-update. The installer packages only the entry file, eleven guides and four scripts. It excludes personal maps, transcripts and caches. Duet archives use fixed timestamps and file modes so repeat builds on the same toolchain produce identical bytes.
 
 ### Example requests
 
@@ -35,7 +44,6 @@ Set `WB` to the installed skill directory and run these examples inside a projec
 ```sh
 WB="$HOME/.claude/skills/workbench"
 python3 "$WB/scripts/wb.py" resume --brief
-python3 "$WB/scripts/wb.py" resume
 python3 "$WB/scripts/short.py" -- python3 -m unittest discover -s tests -v
 ```
 
@@ -43,9 +51,23 @@ Start with `--brief` when the checkout is unclear. It skips package discovery, s
 
 [Save a checkpoint](.claude/skills/workbench/references/continuity.md#local-checkpoint) to share a short, versioned note across local assistants in the same Git worktree and branch. Changed watched files are detected even before commit. Check other inputs separately.
 
-`short.py` runs one noninteractive command directly, combines output streams and returns the command’s exit status. It retains up to 768 bytes around the first likely diagnostic and 1,024 trailing bytes. Use a full log for exhaustive review, exact output formats or completion markers. Excerpts can still contain sensitive data.
+Already have the previous note in context? Use `resume --brief --known VERSION` with the version returned by the last save or resume. The report omits a repeated note only when its version, Git revision and watched files still match. It always shows change and conflict counts in Git projects. A changed input brings the note back for review.
 
-The entry file shrank from 3,901 to 2,082 UTF-8 bytes. Output size and skipped reads are measurable. Actual token use and subscription limits depend on the client, model and task.
+### Check once, inspect later
+
+`short.py` runs one noninteractive command directly and returns its exit status. A clean success shows the last 256 bytes. Failures and suspected errors keep up to 768 bytes around the first likely diagnostic and 1,024 trailing bytes. Zero counts such as “0 failed” are skipped when locating a diagnostic.
+
+For an expensive run, keep the full combined stdout and stderr in a private log. On macOS or Linux, run this example from the checkout.
+
+```sh
+logs="$(mktemp -d)" && python3 "$WB/scripts/short.py" --log "$logs/tests.log" -- python3 -m unittest discover -s tests -v
+```
+
+The log path must be new. Keep it outside source control. No log is written by default. Excerpts can contain sensitive data and omit warnings. Use the full log for completion markers or an exhaustive review.
+
+### What is measured
+
+The test suite limits a Git pickup to four Git calls, down from seven. It also checks that matching notes stay out of repeated reports and that a failed command keeps its exit status. These checks measure local work and context size. Actual usage depends on the client, model and task.
 
 ## Private project map
 

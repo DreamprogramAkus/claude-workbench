@@ -78,7 +78,40 @@ def surface(path):
     return summary
 
 
-def snapshot(start, brief=False):
+def checkout_status(root):
+    """Read branch and path metadata together. Preserve spaces and newlines in names."""
+    status = git(root, "status", "--porcelain=v2", "--branch", "--no-ahead-behind",
+                 "-z", "--no-renames", "--untracked-files=normal", required=True)
+    headers = {}
+    changes = []
+    count = staged = conflicts = 0
+    for record in status.split("\0"):
+        if not record:
+            continue
+        if record.startswith("# "):
+            name, _, value = record[2:].partition(" ")
+            headers[name] = value
+            continue
+        count += 1
+        if record.startswith("? "):
+            xy, path = "??", record[2:]
+        elif record.startswith(("1 ", "u ")):
+            unmerged = record.startswith("u ")
+            fields = record.split(" ", 10 if unmerged else 8)
+            xy, path = fields[1].replace(".", " "), fields[-1]
+            conflicts += unmerged
+            staged += not unmerged and xy[0] != " "
+        else:
+            raise ValueError("Unrecognized Git status record")
+        if len(changes) < 8 and not PRIVATE.search(path):
+            changes.append(f"{xy} {path}"[:135])
+    head = headers["branch.oid"]
+    return dict(branch=headers["branch.head"], head="(unborn)" if head == "(initial)" else head,
+                upstream=headers.get("branch.upstream"), staged=staged, conflicts=conflicts,
+                changed_entries=count, changes=changes)
+
+
+def snapshot(start, brief=False, *, save_only=False):
     if not start.is_dir():
         raise ValueError("Select a workspace directory")
     top = git(start,"rev-parse","--show-toplevel")
@@ -86,21 +119,17 @@ def snapshot(start, brief=False):
     locations = [start]
     out = dict(root=str(root), scope=str(start.relative_to(root)), git=bool(top))
     if top:
-        status = git(root,"status","--porcelain=v1","-z","--no-renames","--untracked-files=normal",required=True)
-        files = [s for s in status.split("\0") if s]
-        branch = git(root,"symbolic-ref","--short","-q","HEAD")
+        out.update(checkout_status(root))
+    if save_only:
+        return root, out
+    if top:
         wt = git(root,"worktree","list","--porcelain","-z",required=True)
         # The first worktree is the primary checkout. Include its project rules
         # even when the linked checkout lives outside that directory.
         if brief and wt.startswith("worktree "):
             locations.append(Path(wt.split("\0", 1)[0][9:]))
         refs = [s[18:][:90] for s in wt.split("\0") if s.startswith("branch refs/heads/")]
-        out.update(branch=branch or "(detached)", head=git(root,"rev-parse","--verify","HEAD") or "(unborn)",
-                   upstream=git(root,"rev-parse","--abbrev-ref","@{upstream}") or None,
-                   worktrees=sum(x.startswith("worktree ") for x in wt.split("\0")), branches=refs[:8],
-                   staged=sum(x[0] not in " ?" for x in files),
-                   changed_entries=len(files), changes=[s[:135] for s in files if not PRIVATE.search(s[3:])][:8],
-                   conflicts=sum(x[:2] in {"DD","AU","UD","UA","DU","AA","UU"} for x in files))
+        out.update(worktrees=sum(x.startswith("worktree ") for x in wt.split("\0")), branches=refs[:8])
     out["guides"] = guides(root)
     if brief:
         rules = project_rows(Path(__file__).resolve().parents[1]/"references"/"projects.local.md", locations)
@@ -146,7 +175,7 @@ def project_rows(path, locations):
     return rows
 
 
-def brief_report(state):
+def brief_report(state, known=None):
     """Keep identity, risk counts and the complete checkpoint delta, omit discovery detail."""
     report = {"root": state["root"], "git": state["git"]}
     if state["scope"] != ".":
@@ -160,6 +189,9 @@ def brief_report(state):
             report["sample"] = state["changes"][:3]
         cp = state["checkpoint"]
         report["checkpoint"] = {k:v for k,v in cp.items() if k != "watched"}
+        if (known == cp["version"] and "previous_note" in cp
+                and not cp["head_changed"] and not cp["changed_watches"]):
+            report["checkpoint"] = {"version": known, "head_changed": False, "changed_watches": []}
     for key in ("guides", "project_rows"):
         if state.get(key):
             report[key] = state[key]
@@ -193,16 +225,25 @@ def fingerprint(root, name):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def validate_note(note):
+    if not isinstance(note, dict) or set(note) != {"goal", "done", "proof", "next"}:
+        raise ValueError("Expected goal, done, proof and next fields")
+    if any(not isinstance(v,str) or not v.strip() or len(v)>360 or v.splitlines() != [v] for v in note.values()):
+        raise ValueError("Use single-line fields of 1–360 characters")
+    if any(re.search(r"(?i)\b(?:password|api[_-]?key|secret|token)\s*[:=]|gh[pousr]_|sk-[a-z0-9]{18}|BEGIN .*PRIVATE KEY",v) for v in note.values()):
+        raise ValueError("Remove credentials from the note")
+
+
 def write_note(root, state, note, watch, expected):
     path = checkpoint(root, state)
     if len(watch)>12 or not watch:
         raise ValueError("Watch 1–12 relevant files")
-    if any(not isinstance(v,str) or not v.strip() or len(v)>360 or "\n" in v for v in note.values()):
-        raise ValueError("Use single-line fields of 1–360 characters")
-    if any(re.search(r"(?i)\b(?:password|api[_-]?key|secret|token)\s*[:=]|gh[pousr]_|sk-[a-z0-9]{18}|BEGIN .*PRIVATE KEY",v) for v in note.values()):
-        raise ValueError("Remove credentials from the note")
+    validate_note(note)
     record = dict(when=datetime.now(timezone.utc).isoformat(timespec="seconds"),head=state["head"],
                   branch=state["branch"], note=note, watch={n:fingerprint(root,n) for n in watch})
+    data = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
+    if len(data) > 48000:
+        raise ValueError("Checkpoint too large")
     path.parent.mkdir(mode=0o700,exist_ok=True)
     lock = path.with_suffix(".lock")
     with lock.open("x"):
@@ -210,13 +251,16 @@ def write_note(root, state, note, watch, expected):
             current = version(path.read_bytes()) if path.exists() else "new"
             if expected!=current:
                 raise ValueError("Checkpoint changed. Resume first and reconcile the other session's note.")
-            with tempfile.NamedTemporaryFile("w",dir=path.parent,delete=False,encoding="utf8") as stream:
-                json.dump(record,stream,ensure_ascii=False)
-                stream.write("\n")
-            os.replace(stream.name,path)
+            stream = tempfile.NamedTemporaryFile("wb", dir=path.parent, delete=False)
+            try:
+                with stream:
+                    stream.write(data)
+                os.replace(stream.name, path)
+            finally:
+                Path(stream.name).unlink(missing_ok=True)
         finally:
             lock.unlink()
-    return version(path.read_bytes())
+    return version(data)
 
 
 def version(data):
@@ -229,12 +273,14 @@ def resume(root, state):
     path = checkpoint(root,state)
     if not path.exists():
         return {"version":"new"}
-    if path.stat().st_size>48000:
+    if not path.is_file() or path.stat().st_size>48000:
         raise ValueError("Unexpected checkpoint size")
     data = path.read_bytes()
     item = json.loads(data)
-    if item["branch"] != state["branch"] or len(item["watch"])>12:
+    if (not isinstance(item, dict) or item.get("branch") != state["branch"]
+            or not isinstance(item.get("watch"), dict) or not 1 <= len(item["watch"]) <= 12):
         raise ValueError("Unexpected checkpoint format")
+    validate_note(item.get("note"))
     changed = [k for k,v in item["watch"].items() if fingerprint(root,k)!=v]
     return dict(version=version(data), when=item["when"], head_changed=state["head"]!=item["head"],
                 changed_watches=changed, watched=list(item["watch"]), previous_note=item["note"])
@@ -248,6 +294,7 @@ def main():
     pickup = sub.add_parser("resume")
     pickup.add_argument("--brief", action="store_true",
                         help="Skip package discovery. Include matching private map rows and checkpoint drift.")
+    pickup.add_argument("--known", help="With --brief, omit a known note while HEAD and watches still match")
     s = sub.add_parser("save")
     for field in ("goal","done","proof","next"):
         s.add_argument("--"+field, required=True)
@@ -255,14 +302,16 @@ def main():
     s.add_argument("--expect",required=True,help="Version returned by resume, or new")
     args = p.parse_args()
     brief = args.action == "resume" and args.brief
-    root,state = snapshot(args.root.resolve(), brief=brief)
+    if getattr(args, "known", None) and not brief:
+        p.error("--known requires --brief")
+    root,state = snapshot(args.root.resolve(), brief=brief, save_only=args.action=="save")
     if args.action=="save":
         note = {k:vars(args)[k] for k in ("goal","done","proof","next")}
         state = {"saved":write_note(root,state,note,args.watch,args.expect)}
     elif args.action=="resume":
         state["checkpoint"] = resume(root,state)
     if brief:
-        print(json.dumps(brief_report(state),ensure_ascii=False,separators=(",", ":")))
+        print(json.dumps(brief_report(state,args.known),ensure_ascii=False,separators=(",", ":")))
     else:
         print(json.dumps(state,ensure_ascii=False,indent=2))
 

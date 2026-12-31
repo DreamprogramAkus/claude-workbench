@@ -128,7 +128,7 @@ class Usage(fixtures.Workspace):
 
     def test_portable_entry_budget(self):
         body = (fixtures.SKILL / "SKILL.md").read_text()
-        self.assertLessEqual(len(body.encode()), 2200)
+        self.assertLessEqual(len(body.encode()), 2000)
         self.assertNotIn("CLAUDE_SKILL_DIR", body)
         self.assertNotIn("$ARGUMENTS", body)
         self.assertIn("resume --brief", body)

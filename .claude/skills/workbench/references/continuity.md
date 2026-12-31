@@ -2,7 +2,7 @@
 
 ## After a reset
 
-1. Start with `resume --brief` if pickup needs evidence. Escalate to `resume` only for the full watch list, sibling branches, package scripts or stack signals. A short sample can omit dirty files. Prefer a named task and its acceptance criteria over a generic backlog. Read the latest relevant heading and inspect the affected diff. Check linked worktrees with `git worktree list --porcelain` only when needed. Never switch, stash, reset, or merge merely to make pickup easier.
+1. Start with `resume --brief` if pickup needs evidence. If the earlier note is already in context, pass `--known VERSION` to omit it on a matching checkpoint, revision and watch list. A different version or changed inputs bring back the note. Always review conflicts and the relevant diff. Escalate to `resume` only for the full watch list, sibling branches, package scripts or stack signals. A short sample can omit dirty files. Prefer a named task and its acceptance criteria over a generic backlog. Read the latest relevant heading and inspect the affected diff. Check linked worktrees with `git worktree list --porcelain` only when needed. Never switch, stash, reset, or merge merely to make pickup easier.
 2. Build a four-line working set in context. Capture the requested outcome, the source of truth, the last observed result and the next discriminating check. A plan without implementation evidence is open work. A stale roadmap can lag a commit.
 3. Map a symbol with an available index when appropriate. Check its root and freshness. If no usable index exists, follow the project's search rules. Prefer bounded symbol searches over rereading entire histories. Avoid indexing generated assets or unrelated parent directories.
 4. When two sessions target the same checkout, check status and the narrow diff again before each overlapping write. Never infer authorship from timestamps. Isolate independent work only within existing permissions.
@@ -15,7 +15,9 @@ Batch independent reads. Reuse prior evidence when files and assumptions still m
 
 ## Noisy checks
 
-For a trusted, noninteractive check, use `python3 "$WB/scripts/short.py" -- python3 -m unittest discover -s tests -v`. This runs the command once without a shell, merges stdout and stderr and preserves the exit status. It retains the last 1,024 bytes and up to 768 bytes around the first likely failure. A match may be incidental. Omitted output can contain other failures. Use a full local log when warnings, required markers, structured output or every finding matters. Never use this as a redactor.
+For a trusted, noninteractive check, use `python3 "$WB/scripts/short.py" -- python3 -m unittest discover -s tests -v`. This runs the command once without a shell, merges stdout and stderr and preserves the exit status. Clean successes keep the last 256 bytes. Failures and suspected errors keep the last 1,024 bytes and up to 768 bytes around the first likely failure. A match may be incidental. Omitted output can contain other failures. Use a full local log when warnings, required markers, structured output or every finding matters. Never use this as a redactor.
+
+To investigate without repeating an expensive check, add `--log FILE` before `--`. Pick a fresh path in a private directory outside source control. The helper refuses existing files and symlinks before starting. The log contains the original combined bytes, potentially including secrets. Read only the relevant section, keep it local and remove it when no longer needed. No log is written by default.
 
 ## Local checkpoint
 

@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import shutil
 import sys
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 SOURCE = Path(__file__).resolve().parent / ".claude" / "skills" / "workbench"
 TARGETS = {"claude": ".claude", "agents": ".agents"}
@@ -50,7 +50,11 @@ def package(path, dry_run=False):
             try:
                 with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
                     for name in FILES:
-                        archive.writestr("workbench/" + name, (SOURCE / name).read_bytes())
+                        # Use constant timestamps and permissions, independent of the build host.
+                        entry = ZipInfo("workbench/" + name)
+                        entry.create_system = 3
+                        entry.external_attr = 0o100644 << 16
+                        archive.writestr(entry, (SOURCE / name).read_bytes(), compress_type=ZIP_DEFLATED)
             except BaseException:
                 path.unlink()
                 raise
